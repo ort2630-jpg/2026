@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>우리 반 학급 신문 작성 도우미</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- React & ReactDOM (UMD) -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  
+  <!-- Babel for JSX Compilation -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+    body {
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    // =================================================================
+    // 🔗 구글 Apps Script 웹앱 배포 URL 설정 변수
+    // 아래 따옴표 안에 Apps Script에서 발급받은 웹앱 URL을 붙여넣으세요.
+    // =================================================================
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby4q7zmQAG2gIH-Ii-_6ZdWO5bdXFATSmoycbGD5sIGBEP_7zDPk7ksq6L61VjVzGLOew/exec";
+
+    const { useState, useEffect } = React;
+
+    const EXPANSION_QUESTIONS = [
+      '💡 그 활동을 할 때 마음이나 기분은 어땠나요?',
+      '💡 가장 재미있거나 기억에 남는 장면은 무엇이었나요?',
+      '💡 같이 한 친구나 선생님에게 전하고 싶은 말은 무엇인가요?'
+    ];
+
+    const MOOD_OPTIONS = ['😊 신나고 즐거워요', '🥰 뿌듯하고 행복해요', '🤔 신기하고 재미있어요', '😌 편안하고 유익해요', '🔥 의욕이 넘쳐요'];
+
+    function App() {
+      const [activeTab, setActiveTab] = useState('student'); // 'student' | 'teacher'
+      
+      // 학생 개별 데이터 상태
+      const [studentName, setStudentName] = useState('');
+      const [activityTitle, setActivityTitle] = useState('');
+      const [mood, setMood] = useState('😊 신나고 즐거워요');
+      const [shortMsg, setShortMsg] = useState('');
+      const [step, setStep] = useState(1);
+      
+      const [w6, setW6] = useState({ who: '', when: '', where: '', what: '', how: '', why: '' });
+      const [sentence1, setSentence1] = useState('');
+      const [sentence2, setSentence2] = useState('');
+      const [sentence3, setSentence3] = useState('');
+      const [sentence4, setSentence4] = useState('');
+      const [selectedQuestion, setSelectedQuestion] = useState(EXPANSION_QUESTIONS[0]);
+      const [draftText, setDraftText] = useState('');
+      const [focusedField, setFocusedField] = useState('sentence1');
+      const [grammarIssues, setGrammarIssues] = useState([]);
+      const [isCompleted, setIsCompleted] = useState(false);
+
+      // 교사 대시보드 및 통신 상태
+      const [teacherDataList, setTeacherDataList] = useState([]);
+      const [isLoading, setIsLoading] = useState(false);
+      const [loadingText, setLoadingText] = useState('처리 중입니다...');
+      const [toastMsg, setToastMsg] = useState(null);
+
+      const triggerToast = (msg) => {
+        setToastMsg(msg);
+        setTimeout(() => setToastMsg(null), 3500);
+      };
+
+      // URL 검증 헬퍼
+      const isUrlConfigured = () => {
+        return SCRIPT_URL && !SCRIPT_URL.includes("여기에 구글 웹앱 URL");
+      };
+
+      // 교사 대시보드 진입 시 시트 데이터 조회
+      useEffect(() => {
+        if (activeTab === 'teacher') {
+          fetchSheetData();
+        }
+      }, [activeTab]);
+
+      // GET: 스프레드시트 데이터 불러오기
+      const fetchSheetData = async () => {
+        if (!isUrlConfigured()) {
+          triggerToast('⚠️ index.html 상단의 SCRIPT_URL 변수에 구글 웹앱 URL을 입력해 주세요.');
+          return;
+        }
+
+        setIsLoading(true);
+        setLoadingText('📊 구글 시트에서 데이터를 불러오는 중...');
+        try {
+          const response = await fetch(`${SCRIPT_URL}?action=getData`);
+          const result = await response.json();
+
+          if (result.success) {
+            setTeacherDataList(result.data || []);
+            triggerToast('📊 구글 시트 실시간 데이터를 성공적으로 불러왔습니다.');
+          } else {
+            triggerToast('❌ 데이터 조회 실패: ' + (result.message || '오류 발생'));
+          }
+        } catch (err) {
+          console.error(err);
+          triggerToast('❌ 통신 오류: 구글 웹앱 URL 및 배포 권한을 확인하세요.');
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      // GET: 시트 데이터 비우기
+      const handleClearSheet = async () => {
+        if (!confirm('정말로 구글 스프레드시트의 모든 응답 데이터를 초기화하시겠습니까?')) return;
+        if (!isUrlConfigured()) {
+          triggerToast('⚠️ SCRIPT_URL을 먼저 설정해주세요.');
+          return;
+        }
+
+        setIsLoading(true);
+        setLoadingText('🗑️ 스프레드시트 응답 데이터를 비우는 중...');
+        try {
+          const response = await fetch(`${SCRIPT_URL}?action=clearData`);
+          const result = await response.json();
+
+          if (result.success) {
+            triggerToast(result.message);
+            fetchSheetData();
+          } else {
+            triggerToast('❌ ' + result.message);
+          }
+        } catch (err) {
+          console.error(err);
+          triggerToast('❌ 데이터 초기화 중 통신 오류 발생');
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      // POST: 학생 기사 스프레드시트로 전송
+      const handleSaveToSpreadsheet = async () => {
+        if (!studentName.trim()) {
+          triggerToast('⚠️ 먼저 학생 이름을 입력해 주세요!');
+          return;
+        }
+        if (!isUrlConfigured()) {
+          triggerToast('⚠️ index.html 상단의 SCRIPT_URL 변수에 구글 웹앱 URL을 입력해 주세요.');
+          return;
+        }
+
+        setIsLoading(true);
+        setLoadingText('🚀 구글 스프레드시트로 기사를 제출하는 중...');
+
+        const payload = {
+          name: studentName,
+          activityTitle: activityTitle,
+          mood: mood,
+          shortMsg: shortMsg,
+          w6: w6,
+          sentence1: sentence1,
+          sentence2: sentence2,
+          sentence3: sentence3,
+          sentence4: sentence4,
+          draftText: draftText
+        };
+
+        try {
+          const response = await fetch(SCRIPT_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'text/plain' // CORS Preflight 예방을 위한 text/plain 설정
+            },
+            body: JSON.stringify(payload)
+          });
+
+          const result = await response.json();
+
+          if (result.success) {
+            triggerToast(result.message || '🎉 기사가 성공적으로 제출되었습니다!');
+            setIsCompleted(true);
+          } else {
+            triggerToast('❌ 제출 실패: ' + result.message);
+          }
+        } catch (err) {
+          console.error(err);
+          triggerToast('❌ 저장 실패: 네트워크 연결이나 구글 웹앱 URL을 확인해 주세요.');
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      // 6W1H 단어 칩 입력 헬퍼
+      const insertWordChip = (word) => {
+        if (!word) return;
+        if (focusedField === 'sentence1') setSentence1((prev) => (prev ? `${prev.trim()} ${word}` : word));
+        else if (focusedField === 'sentence2') setSentence2((prev) => (prev ? `${prev.trim()} ${word}` : word));
+        else if (focusedField === 'sentence3') setSentence3((prev) => (prev ? `${prev.trim()} ${word}` : word));
+        else if (focusedField === 'sentence4') setSentence4((prev) => (prev ? `${prev.trim()} ${word}` : word));
+        else if (focusedField === 'draftText') setDraftText((prev) => (prev ? `${prev.trim()} ${word}` : word));
+        triggerToast(`✨ 선택한 칸에 "${word}" 단어를 넣었습니다!`);
+      };
+
+      const combineSentences = () => {
+        const s1 = sentence1.trim();
+        const s2 = sentence2.trim();
+        const s3 = sentence3.trim();
+        const s4 = sentence4.trim();
+
+        if (!s1 && !s2 && !s3 && !s4) {
+          triggerToast('💡 문장을 먼저 하나 이상 입력해 주세요!');
+          return;
+        }
+
+        const combined = [s1, s2, s3, s4].filter(Boolean).join(' ');
+        setDraftText(combined);
+        triggerToast('🎉 문장들이 연결되어 기사글 상자로 모아졌습니다!');
+      };
+
+      const scanGrammar = () => {
+        triggerToast('🔍 맞춤법을 검사하고 있습니다...');
+        let issues = [];
+        if (draftText.includes('떡뽂이')) {
+          issues.push({ id: 'g1', errorWord: '떡뽂이', correct: '떡볶이', options: ['떡뽂이', '떡볶이'], desc: "'볶다'에서 온 말이므로 '떡볶이'가 바른 표현이에요!" });
+        }
+        if (draftText.includes('맛있엇다')) {
+          issues.push({ id: 'g2', errorWord: '맛있엇다', correct: '맛있었다', options: ['맛있엇다', '맛있었다'], desc: "지난 일은 쌍시옷(ㅆ)을 써서 '맛있었다'로 써요!" });
+        }
+        if (issues.length === 0) {
+          issues.push({ id: 'g3', errorWord: '참 재밌엇다', correct: '참 재미있었다', options: ['참 재밌엇다', '참 재미있었다'], desc: "'재미있었다'로 바르게 고쳐주면 기사가 훨씬 또렷해져요!" });
+        }
+        setGrammarIssues(issues);
+      };
+
+      const resolveIssue = (issueId, selected, correct) => {
+        if (selected !== correct) {
+          triggerToast('💡 다시 한번 생각해보세요!');
+          return;
+        }
+        setDraftText((prev) => prev.replace(new RegExp(selected === correct ? '' : '떡뽂이', 'g'), correct));
+        setGrammarIssues((prev) => prev.map((item) => item.id === issueId ? { ...item, resolved: true } : item));
+        triggerToast('💮 참 잘했어요! 정답 도장이 찍혔습니다.');
+      };
+
+      // 엑셀(CSV) 다운로드 기능
+      const downloadCSV = () => {
+        if (teacherDataList.length === 0) {
+          triggerToast('⚠️ 다운로드할 데이터가 없습니다.');
+          return;
+        }
+
+        let csvContent = '\uFEFF';
+        csvContent += '응답 일시,이름,오늘의 기분,한 줄 메시지,기사 주제,누가,언제,어디서,무엇을,어떻게,왜,1번문장,2번문장,3번문장,4번문장,최종기사문\n';
+
+        teacherDataList.forEach((row) => {
+          const safe = (txt) => `"${(txt || '').toString().replace(/"/g, '""')}"`;
+          csvContent += `${safe(row.timestamp)},${safe(row.name)},${safe(row.mood)},${safe(row.shortMsg)},${safe(row.activityTitle)},${safe(row.w6?.who)},${safe(row.w6?.when)},${safe(row.w6?.where)},${safe(row.w6?.what)},${safe(row.w6?.how)},${safe(row.w6?.why)},${safe(row.sentence1)},${safe(row.sentence2)},${safe(row.sentence3)},${safe(row.sentence4)},${safe(row.draftText)}\n`;
+        });
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `학급신문_구글시트_응답목록_${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        triggerToast('📊 엑셀(CSV) 다운로드가 시작되었습니다.');
+      };
+
+      return (
+        <div className="min-h-screen pb-12 relative">
+          {/* 연타 방지 및 통신 중 로딩 모달 */}
+          {isLoading && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex flex-col items-center justify-center text-white">
+              <div className="bg-white text-slate-900 p-6 rounded-3xl shadow-2xl flex flex-col items-center gap-4 max-w-sm w-full mx-4 border border-slate-100 animate-pulse">
+                <div className="w-12 h-12 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+                <p className="font-extrabold text-base text-center">{loadingText}</p>
+                <span className="text-xs text-slate-400 font-medium">잠시만 기다려 주세요...</span>
+              </div>
+            </div>
+          )}
+
+          {/* 토스트 알림 */}
+          {toastMsg && (
+            <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2 border border-slate-700 animate-bounce">
+              <span className="font-semibold text-sm">{toastMsg}</span>
+            </div>
+          )}
+
+          {/* SCRIPT_URL 미설정 시 경고 안내 바 */}
+          {!isUrlConfigured() && (
+            <div className="bg-amber-500 text-white px-4 py-2 text-center text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-inner">
+              <span>⚠️ index.html 상단의 SCRIPT_URL 변수에 구글 Apps Script 웹앱 URL을 입력해 주세요!</span>
+            </div>
+          )}
+
+          {/* 상단 헤더 */}
+          <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
+            <div className="max-w-7xl mx-auto px-4 h-20 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="bg-gradient-to-tr from-indigo-600 to-purple-600 p-3 rounded-2xl text-white shadow-md">
+                  📰
+                </div>
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+                    우리 반 학급 신문 작성 도우미
+                    <span className="text-xs font-bold px-2.5 py-1 bg-indigo-100 text-indigo-700 rounded-full">
+                      GitHub + Google API
+                    </span>
+                  </h1>
+                  <p className="text-xs text-slate-500 font-medium hidden sm:block">
+                    구글 Apps Script REST API 기반 실시간 기사 제출 시스템
+                  </p>
+                </div>
+              </div>
+
+              {/* 학생용 / 교사용 탭 전환 */}
+              <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
+                <button
+                  onClick={() => setActiveTab('student')}
+                  className={`px-4 py-2 rounded-xl font-bold text-sm transition-all ${
+                    activeTab === 'student' ? 'bg-white text-indigo-600 shadow-md scale-105' : 'text-slate-600'
+                  }`}
+                >
+                  📖 학생용 화면
+                </button>
+                <button
+                  onClick={() => setActiveTab('teacher')}
+                  className={`px-4 py-2 rounded-xl font-bold text-sm transition-all ${
+                    activeTab === 'teacher' ? 'bg-slate-900 text-white shadow-md scale-105' : 'text-slate-600'
+                  }`}
+                >
+                  📊 교사용 대시보드
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-7xl mx-auto px-4 mt-6">
+            {activeTab === 'student' ? (
+              <div className="space-y-6">
+                {/* 학생 프로필 및 기사 주제 입력 바 */}
+                <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200">
+                    <span className="text-xs font-extrabold text-slate-500 shrink-0">👤 학생 이름:</span>
+                    <input
+                      type="text"
+                      value={studentName}
+                      onChange={(e) => setStudentName(e.target.value)}
+                      placeholder="이름을 입력하세요"
+                      className="w-full bg-white px-3 py-1.5 rounded-xl border border-slate-300 font-bold text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 bg-purple-50 p-2.5 rounded-2xl border border-purple-200">
+                    <span className="text-xs font-extrabold text-purple-800 shrink-0">✨ 기사 주제:</span>
+                    <input
+                      type="text"
+                      value={activityTitle}
+                      onChange={(e) => setActivityTitle(e.target.value)}
+                      placeholder="예: 요리 교실, 가을 소풍"
+                      className="w-full bg-white px-3 py-1.5 rounded-xl border border-purple-300 font-bold text-sm text-purple-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 bg-amber-50 p-2.5 rounded-2xl border border-amber-200">
+                    <span className="text-xs font-extrabold text-amber-800 shrink-0">😊 오늘의 기분:</span>
+                    <select
+                      value={mood}
+                      onChange={(e) => setMood(e.target.value)}
+                      className="w-full bg-white px-3 py-1.5 rounded-xl border border-amber-300 font-bold text-sm text-amber-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    >
+                      {MOOD_OPTIONS.map((m, idx) => (
+                        <option key={idx} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* 단계 선택 네비게이션 */}
+                <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm grid grid-cols-3 gap-2 text-center">
+                  <button
+                    onClick={() => setStep(1)}
+                    className={`p-3 rounded-2xl font-extrabold text-sm sm:text-base ${
+                      step === 1 ? 'bg-amber-500 text-white shadow-lg' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    1단계: 육하원칙 단어 모으기
+                  </button>
+                  <button
+                    onClick={() => setStep(2)}
+                    className={`p-3 rounded-2xl font-extrabold text-sm sm:text-base ${
+                      step === 2 ? 'bg-indigo-600 text-white shadow-lg' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    2단계: 문장 확장하기
+                  </button>
+                  <button
+                    onClick={() => setStep(3)}
+                    className={`p-3 rounded-2xl font-extrabold text-sm sm:text-base ${
+                      step === 3 ? 'bg-emerald-600 text-white shadow-lg' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    3단계: 맞춤법 검토 및 시트 제출
+                  </button>
+                </div>
+
+                {/* 1단계: 육하원칙 입력 */}
+                {step === 1 && (
+                  <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-md space-y-6">
+                    <h2 className="text-2xl font-black text-slate-900">
+                      <span className="text-amber-500">1단계.</span> 육하원칙 단어 카드를 채워요!
+                    </h2>
+
+                    <div className="grid grid-cols-1 gap-4">
+                      {[
+                        { key: 'who', label: '👤 누가', desc: '누가 활동에 함께 참여했나요?', placeholder: '예: 우리 반 친구들과 선생님이', bg: 'bg-rose-50 border-rose-200' },
+                        { key: 'when', label: '📅 언제', desc: '언제 했던 활동인가요?', placeholder: '예: 지난주 화요일 3교시에', bg: 'bg-amber-50 border-amber-200' },
+                        { key: 'where', label: '📍 어디서', desc: '어디에서 일어난 일인가요?', placeholder: '예: 학교 가사실에서 / 교실에서', bg: 'bg-emerald-50 border-emerald-200' },
+                        { key: 'what', label: '🍕 무엇을', desc: '무엇을 만들거나 어떤 활동을 했나요?', placeholder: '예: 맛있는 떡볶이 만들기', bg: 'bg-sky-50 border-sky-200' },
+                        { key: 'how', label: '🍳 어떻게', desc: '어떤 방법으로 진행했나요?', placeholder: '예: 양념을 넣고 재료를 볶아서', bg: 'bg-indigo-50 border-indigo-200' },
+                        { key: 'why', label: '💡 왜', desc: '왜 이 활동을 하게 되었나요?', placeholder: '예: 친구들과 맛있게 나눠 먹으려고', bg: 'bg-purple-50 border-purple-200' }
+                      ].map((item) => (
+                        <div key={item.key} className={`p-5 rounded-3xl border-2 ${item.bg} space-y-2`}>
+                          <span className="text-lg font-black px-4 py-1.5 rounded-full bg-white text-slate-900 border shadow-xs inline-block">
+                            {item.label}
+                          </span>
+                          <p className="text-base font-bold text-slate-700">{item.desc}</p>
+                          <input
+                            type="text"
+                            value={w6[item.key] || ''}
+                            onChange={(e) => setW6({ ...w6, [item.key]: e.target.value })}
+                            placeholder={item.placeholder}
+                            className="w-full px-4 py-3 bg-white rounded-2xl border border-slate-300 font-bold text-base focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        onClick={() => setStep(2)}
+                        className="bg-indigo-600 text-white px-8 py-4 rounded-2xl font-black text-base shadow-lg hover:bg-indigo-700"
+                      >
+                        2단계: 문장 확장하기로 이동 👉
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 2단계: 문장 확장하기 */}
+                {step === 2 && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    <div className="lg:col-span-6 bg-white p-6 rounded-3xl border border-slate-200 shadow-md space-y-6">
+                      <h3 className="font-black text-lg text-indigo-900">✨ 내가 모은 단어 칩 (클릭해서 넣기!)</h3>
+                      
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { key: 'when', label: '📅 언제' },
+                          { key: 'where', label: '📍 어디서' },
+                          { key: 'who', label: '👤 누가' },
+                          { key: 'what', label: '🍕 무엇을' },
+                          { key: 'how', label: '🍳 어떻게' },
+                          { key: 'why', label: '💡 왜' }
+                        ].map((chip) => {
+                          const val = w6[chip.key];
+                          return (
+                            <button
+                              key={chip.key}
+                              onClick={() => insertWordChip(val)}
+                              disabled={!val}
+                              className={`p-3 rounded-2xl border font-bold text-xs text-left transition-all ${
+                                val ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-900' : 'bg-slate-100 text-slate-400'
+                              }`}
+                            >
+                              <div className="text-[10px] text-slate-400">{chip.label}</div>
+                              <div className="truncate font-black">{val || '미입력'}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* 문장 입력 필드들 */}
+                      <div className="bg-amber-50 p-5 rounded-3xl border border-amber-200 space-y-4">
+                        <span className="text-xs font-bold text-amber-800 block">
+                          현재 클릭된 입력 칸: [{focusedField}]
+                        </span>
+
+                        <div className="space-y-3">
+                          <div>
+                            <span className="text-xs font-black text-slate-700">1번 문장 (배경):</span>
+                            <input
+                              type="text"
+                              value={sentence1}
+                              onFocus={() => setFocusedField('sentence1')}
+                              onChange={(e) => setSentence1(e.target.value)}
+                              placeholder="어제 학교 교실에서 친구들과 함께"
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 font-bold text-sm"
+                            />
+                          </div>
+
+                          <div>
+                            <span className="text-xs font-black text-slate-700">2번 문장 (활동):</span>
+                            <input
+                              type="text"
+                              value={sentence2}
+                              onFocus={() => setFocusedField('sentence2')}
+                              onChange={(e) => setSentence2(e.target.value)}
+                              placeholder="맛있는 떡볶이를 정성껏 만들었습니다."
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 font-bold text-sm"
+                            />
+                          </div>
+
+                          <div>
+                            <span className="text-xs font-black text-slate-700">3번 문장 (느낌):</span>
+                            <input
+                              type="text"
+                              value={sentence3}
+                              onFocus={() => setFocusedField('sentence3')}
+                              onChange={(e) => setSentence3(e.target.value)}
+                              placeholder="서로 도와가며 만들어서 정말 뿌듯했습니다."
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 font-bold text-sm"
+                            />
+                          </div>
+
+                          <div className="bg-purple-100/80 p-4 rounded-2xl border border-purple-300 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-black text-purple-900 flex items-center gap-1">
+                                💬 4번 문장 (생각 더하기 질문 선택):
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextIdx = (EXPANSION_QUESTIONS.indexOf(selectedQuestion) + 1) % EXPANSION_QUESTIONS.length;
+                                  setSelectedQuestion(EXPANSION_QUESTIONS[nextIdx]);
+                                }}
+                                className="text-[11px] font-bold text-purple-700 hover:text-purple-900 underline"
+                              >
+                                질문 순환하기 🔄
+                              </button>
+                            </div>
+
+                            <select
+                              value={selectedQuestion}
+                              onChange={(e) => setSelectedQuestion(e.target.value)}
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-purple-300 font-bold text-xs text-purple-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                            >
+                              {EXPANSION_QUESTIONS.map((q, idx) => (
+                                <option key={idx} value={q}>{q}</option>
+                              ))}
+                            </select>
+
+                            <input
+                              type="text"
+                              value={sentence4}
+                              onFocus={() => setFocusedField('sentence4')}
+                              onChange={(e) => setSentence4(e.target.value)}
+                              placeholder="선택한 질문에 대한 나의 생각을 작성해보세요."
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-purple-300 font-bold text-sm text-slate-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={combineSentences}
+                          className="w-full bg-indigo-600 text-white font-black text-sm py-3 rounded-2xl shadow-md hover:bg-indigo-700"
+                        >
+                          ✨ 작성한 문장들을 하나로 합치기 (오른쪽 상자로!)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-6 bg-white p-6 rounded-3xl border border-slate-200 shadow-md flex flex-col justify-between">
+                      <div className="space-y-4">
+                        <h3 className="text-xl font-black text-slate-900">📝 나의 기사글 다듬기</h3>
+                        <textarea
+                          value={draftText}
+                          onFocus={() => setFocusedField('draftText')}
+                          onChange={(e) => setDraftText(e.target.value)}
+                          placeholder="왼쪽에서 작성한 문장들이 이곳에 하나의 글(문단)로 연결됩니다."
+                          rows={10}
+                          className="w-full p-4 bg-slate-50 rounded-2xl border border-slate-300 font-medium text-base text-slate-900 leading-relaxed focus:bg-white focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="flex justify-end mt-4">
+                        <button
+                          onClick={() => setStep(3)}
+                          className="bg-indigo-600 text-white px-7 py-3 rounded-2xl font-black text-sm hover:bg-indigo-700"
+                        >
+                          3단계: 맞춤법 도장 찍기로 이동 👉
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3단계: 맞춤법 검토 및 구글 시트 제출 */}
+                {step === 3 && (
+                  <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-md space-y-6">
+                    <div className="flex justify-between items-center border-b pb-4">
+                      <h2 className="text-2xl font-black text-slate-900">
+                        <span className="text-emerald-600">3단계.</span> 맞춤법 검토 및 구글 시트 제출
+                      </h2>
+                      <button
+                        onClick={scanGrammar}
+                        className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-bold text-sm hover:bg-emerald-700"
+                      >
+                        🔍 맞춤법 다시 검사하기
+                      </button>
+                    </div>
+
+                    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-2">
+                      <span className="text-xs font-bold text-slate-500">📄 최종 기사문:</span>
+                      <p className="text-base font-bold text-slate-900 leading-relaxed bg-white p-4 rounded-xl border">
+                        {draftText || '2단계에서 문장을 작성하고 합쳐주세요!'}
+                      </p>
+                    </div>
+
+                    {/* 교정 검토 목록 */}
+                    <div className="space-y-3">
+                      {grammarIssues.map((issue) => (
+                        <div key={issue.id} className={`p-4 rounded-2xl border ${issue.resolved ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+                          <div className="text-xs font-bold mb-2">검토 단어: "{issue.errorWord}"</div>
+                          <p className="text-xs text-slate-600 mb-3">{issue.desc}</p>
+                          <div className="flex gap-2">
+                            {issue.options.map((opt, idx) => (
+                              <button
+                                key={idx}
+                                onClick={() => resolveIssue(issue.id, opt, issue.correct)}
+                                disabled={issue.resolved}
+                                className={`px-4 py-2 rounded-xl font-bold text-xs ${
+                                  issue.resolved && opt === issue.correct ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* 구글 시트 제출용 한 줄 메시지 입력 카드 */}
+                    <div className="bg-indigo-50 p-6 rounded-3xl border border-indigo-200 space-y-4">
+                      <h3 className="text-lg font-black text-indigo-900">📮 구글 스프레드시트에 제출하기</h3>
+                      <div>
+                        <label className="text-xs font-extrabold text-indigo-800 block mb-1">💬 오늘 수업 소감 (한 줄 메시지):</label>
+                        <input
+                          type="text"
+                          value={shortMsg}
+                          onChange={(e) => setShortMsg(e.target.value)}
+                          placeholder="예: 오늘 신문 기사를 스스로 완성해서 뿌듯합니다!"
+                          className="w-full px-4 py-3 bg-white rounded-2xl border border-indigo-300 font-bold text-sm text-slate-900 focus:outline-none"
+                        />
+                      </div>
+
+                      <button
+                        onClick={handleSaveToSpreadsheet}
+                        disabled={isLoading}
+                        className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-black text-base py-4 rounded-2xl shadow-lg transition-all"
+                      >
+                        {isLoading ? '⏳ 스프레드시트에 저장 중...' : '🚀 완벽해요! 구글 스프레드시트에 기사 제출하기'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* 교사용 대시보드 */
+              <div className="space-y-6">
+                <div className="bg-slate-900 text-white p-6 rounded-3xl shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                  <div>
+                    <span className="text-xs font-bold text-emerald-400 bg-emerald-950 px-3 py-1 rounded-full border border-emerald-800">
+                      Google Apps Script REST API 대시보드
+                    </span>
+                    <h2 className="text-2xl font-black mt-2">구글 스프레드시트 응답 현황</h2>
+                    <p className="text-xs text-slate-400 mt-1">
+                      [응답] 시트에 실시간으로 기록된 학생들의 기사 작성 데이터입니다.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={fetchSheetData}
+                      disabled={isLoading}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-md"
+                    >
+                      🔄 실시간 새로고침
+                    </button>
+                    <button
+                      onClick={downloadCSV}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-md"
+                    >
+                      📊 엑셀(CSV) 다운로드
+                    </button>
+                    <button
+                      onClick={handleClearSheet}
+                      disabled={isLoading}
+                      className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-md"
+                    >
+                      🗑️ 시트 데이터 비우기
+                    </button>
+                  </div>
+                </div>
+
+                {/* 응답 데이터 표 */}
+                <div className="bg-white rounded-3xl border border-slate-200 shadow-md overflow-hidden">
+                  <div className="p-4 border-b bg-slate-50 flex justify-between items-center">
+                    <span className="font-extrabold text-sm text-slate-700">
+                      총 제출 응답: {teacherDataList.length}건
+                    </span>
+                    {isLoading && <span className="text-xs text-indigo-600 font-bold animate-pulse">⏳ 구글 시트 통신 중...</span>}
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs text-slate-700 border-collapse">
+                      <thead className="bg-slate-100 text-slate-800 font-extrabold border-b">
+                        <tr>
+                          <th className="p-3 border-r">제출 일시</th>
+                          <th className="p-3 border-r">이름</th>
+                          <th className="p-3 border-r">오늘의 기분</th>
+                          <th className="p-3 border-r">한 줄 메시지</th>
+                          <th className="p-3 border-r">기사 주제</th>
+                          <th className="p-3 border-r">육하원칙(요약)</th>
+                          <th className="p-3">최종 기사문</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y font-medium">
+                        {teacherDataList.length === 0 ? (
+                          <tr>
+                            <td colSpan="7" className="p-8 text-center text-slate-400 font-bold">
+                              아직 제출된 응답 데이터가 없거나 조회를 진행하지 않았습니다.
+                            </td>
+                          </tr>
+                        ) : (
+                          teacherDataList.map((row) => (
+                            <tr key={row.id} className="hover:bg-slate-50 transition-all">
+                              <td className="p-3 border-r whitespace-nowrap text-slate-500">{row.timestamp}</td>
+                              <td className="p-3 border-r font-black text-slate-900">{row.name}</td>
+                              <td className="p-3 border-r whitespace-nowrap text-amber-800 font-bold">{row.mood}</td>
+                              <td className="p-3 border-r max-w-xs truncate">{row.shortMsg}</td>
+                              <td className="p-3 border-r font-bold text-purple-900">{row.activityTitle}</td>
+                              <td className="p-3 border-r max-w-xs text-[11px] text-slate-500">
+                                {row.w6?.who && `누가: ${row.w6.who} / `}
+                                {row.w6?.what && `무엇을: ${row.w6.what}`}
+                              </td>
+                              <td className="p-3 max-w-md text-slate-900 font-bold leading-normal">{row.draftText}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
